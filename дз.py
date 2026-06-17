@@ -4,8 +4,15 @@ from discord import app_commands
 import aiosqlite
 import random
 import datetime
+from dotenv import load_dotenv
+import os
 
-TOKEN = 'MTQ3MjMwNTA0MTQzOTMzMDQwNQ.GLHuE9.CCxnW0SMr8Oz0SKXPP0wxhuU_w-W95KVDXMXh0'
+load_dotenv()
+BOT_TOKEN = os.getenv('BOT_TOKEN')
+if not BOT_TOKEN:
+    print("токен не найден")
+
+
 PREFIX = '/'
 
 
@@ -125,6 +132,9 @@ class RPSView(discord.ui.View):
         await self.play(interaction, 'бумага')
 
 
+
+
+
 @bot.event
 async def on_ready():
     print(f'Бот {bot.user} запущен и готов к работе!')
@@ -135,12 +145,54 @@ async def on_ready():
         print(e)
 
 
+
 @bot.event
 async def on_member_join(member):
     channel = member.guild.system_channel
     if channel:
         await channel.send(f"Добро пожаловать на сервер, {member.mention}! Используй `/help` для начала.")
 
+@bot.tree.command(name="leaderboard", description="Показать топ по балансу (по 10 на страницу)")
+async def leaderboard(interaction: discord.Interaction, page: int = 1):
+    await interaction.response.defer()  # даём время на получение данных
+
+    if interaction.guild is None:
+        return await interaction.followup.send("Эту команду можно использовать только на сервере.", ephemeral=True)
+
+
+    page = max(1, page)
+    limit = 10
+    offset = (page - 1) * limit
+
+
+    async with bot.db.execute("SELECT COUNT(*) FROM users WHERE guild_id = ?", (interaction.guild.id,)) as cur:
+        total_count_row = await cur.fetchone()
+    total_count = total_count_row[0] if total_count_row else 0
+    if total_count == 0:
+        return await interaction.followup.send("Топ пуст — пока нет записей о балансе на этом сервере.")
+
+    max_pages = (total_count + limit - 1) // limit
+
+
+    async with bot.db.execute(
+        "SELECT user_id, balance FROM users WHERE guild_id = ? ORDER BY balance DESC LIMIT ? OFFSET ?",
+        (interaction.guild.id, limit, offset)
+    ) as cur:
+        rows = await cur.fetchall()
+
+    embed = discord.Embed(title="🏆 Лидерборд по балансу", color=discord.Color.gold())
+    desc_lines = []
+    start_rank = offset + 1
+    for i, (user_id, balance) in enumerate(rows, start=start_rank):
+        member = interaction.guild.get_member(user_id)
+
+        name = member.display_name if member else f"<@{user_id}>"
+        desc_lines.append(f"{i}. {name} — {balance} 💰")
+
+    embed.description = "\n".join(desc_lines)
+    embed.set_footer(text=f"Страница {page}/{max_pages} — всего участников: {total_count}")
+
+    await interaction.followup.send(embed=embed)
 
 @bot.tree.command(name="help", description="Показать меню помощи")
 async def help_menu(interaction: discord.Interaction):
@@ -215,4 +267,4 @@ async def clear(interaction: discord.Interaction, amount: int):
     await interaction.response.defer(ephemeral=True)
     deleted = await interaction.channel.purge(limit=amount)
     await interaction.followup.send(f"🧹 Удалено {len(deleted)} сообщений.")
-bot.run(TOKEN)
+bot.run(BOT_TOKEN)
